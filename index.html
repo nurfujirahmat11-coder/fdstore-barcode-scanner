@@ -12,36 +12,157 @@
 <div class="footer">FD_Store Member Rewards · Pemindai Barcode Code 128</div></main>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script>
+
+<script>
 (()=>{
- const $=id=>document.getElementById(id);let scanner=null,busy=false;
- const params=new URLSearchParams(location.search);const appUrl=(params.get('appUrl')||'').trim();const mode=params.get('mode')==='register'?'register':'transaction';
- function status(t,type=''){const e=$('status');e.textContent=t;e.className='status'+(type?' '+type:'')}
- function stop(){if(scanner){try{scanner.stop()}catch(e){}try{scanner.clear()}catch(e){}scanner=null}$('start').disabled=false;$('stop').disabled=true}
- function returnToApp(code){
-   const base=appUrl.split('?')[0];
-   if(!/^https:\/\//i.test(base)||!/\/exec$/i.test(base)){status('Barcode terbaca: '+code+'. Namun URL kembali ke FD_Store tidak valid. Buka scanner dari tombol di aplikasi.','err');busy=false;return}
-   status('Barcode '+code+' terbaca. Mengembalikan hasil ke FD_Store…','ok');
-   const key=mode==='register'?'registerBarcode':'barcode';
-   const target=base+'?'+key+'='+encodeURIComponent(code)+'&ts='+Date.now();
-   setTimeout(()=>{location.href=target},650);
- }
- $('start').addEventListener('click',async()=>{
-   if(busy)return;
-   try{
-     if(!window.isSecureContext)throw Error('Scanner harus dibuka dari HTTPS.');
-     if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Error('Browser tidak mendukung kamera. Gunakan Chrome Android terbaru.');
-     if(typeof Html5Qrcode!=='function')throw Error('Library scanner gagal dimuat. Periksa koneksi internet.');
-     if(!appUrl)throw Error('Alamat FD_Store tidak ditemukan. Buka scanner dari tombol di aplikasi FD_Store.');
-     stop();$('reader').innerHTML='';
-     const formats=[Html5QrcodeSupportedFormats.CODE_128,Html5QrcodeSupportedFormats.EAN_13,Html5QrcodeSupportedFormats.EAN_8];
-     scanner=new Html5Qrcode('reader',{formatsToSupport:formats,verbose:false});
-     $('start').disabled=true;$('stop').disabled=false;status('Meminta izin kamera…');
-     await scanner.start({facingMode:'environment'},{fps:12,qrbox:{width:320,height:120},aspectRatio:2.2},async text=>{
-       if(busy)return;busy=true;await stop();returnToApp(String(text||'').trim());
-     },()=>{});
-     status('Kamera aktif. Arahkan barcode Code 128 ke kotak pemindaian.','ok');
-   }catch(e){stop();status((e&&e.message)||'Kamera gagal dibuka.','err')}
- });
- $('stop').addEventListener('click',()=>{stop();status('Kamera dimatikan. Tekan Buka Kamera untuk memulai lagi.')});
+  const $=id=>document.getElementById(id);
+  let scanner=null, busy=false;
+
+  const params=new URLSearchParams(location.search);
+  const appUrl=(params.get('appUrl')||'').trim();
+  const mode=params.get('mode')==='register'?'register':'transaction';
+
+  function status(t,type=''){
+    const e=$('status');
+    e.textContent=t;
+    e.className='status'+(type?' '+type:'');
+  }
+
+  async function stop(){
+    if(scanner){
+      const old=scanner;
+      scanner=null;
+      try{
+        if(old.isScanning) await old.stop();
+      }catch(e){}
+      try{old.clear()}catch(e){}
+    }
+    $('start').disabled=false;
+    $('stop').disabled=true;
+  }
+
+  function returnToApp(code){
+    const base=appUrl.split('?')[0];
+
+    if(!/^https:\/\//i.test(base)||!/\/exec$/i.test(base)){
+      status('Barcode terbaca: '+code+
+        '. URL kembali ke FD_Store tidak valid.','err');
+      busy=false;
+      return;
+    }
+
+    status('Barcode '+code+' terbaca. Mengembalikan hasil ke FD_Store…','ok');
+
+    const key=mode==='register'?'registerBarcode':'barcode';
+    const target=base+'?'+key+'='+encodeURIComponent(code)+'&ts='+Date.now();
+
+    setTimeout(()=>location.href=target,650);
+  }
+
+  $('start').addEventListener('click',async()=>{
+    if(busy)return;
+
+    try{
+      if(!window.isSecureContext)
+        throw new Error('Halaman scanner harus menggunakan HTTPS.');
+
+      if(!navigator.mediaDevices?.getUserMedia)
+        throw new Error('Browser tidak menyediakan akses kamera. Coba Chrome terbaru.');
+
+      if(typeof Html5Qrcode!=='function')
+        throw new Error('Library scanner gagal dimuat. Periksa koneksi internet.');
+
+      if(!appUrl)
+        throw new Error('Alamat FD_Store tidak ditemukan. Buka dari tombol aplikasi.');
+
+      await stop();
+      $('reader').innerHTML='';
+
+      const formats=[
+        Html5QrcodeSupportedFormats.CODE_128,
+        Html5QrcodeSupportedFormats.EAN_13,
+        Html5QrcodeSupportedFormats.EAN_8
+      ];
+
+      const config={
+        fps:12,
+        qrbox:(w,h)=>({
+          width:Math.min(320,Math.floor(w*0.9)),
+          height:Math.min(140,Math.floor(h*0.4))
+        }),
+        aspectRatio:2.2
+      };
+
+      scanner=new Html5Qrcode('reader',{
+        formatsToSupport:formats,
+        verbose:false
+      });
+
+      $('start').disabled=true;
+      $('stop').disabled=false;
+      status('Meminta izin kamera HP…');
+
+      const onSuccess=async(text)=>{
+        if(busy)return;
+        busy=true;
+        await stop();
+        returnToApp(String(text||'').trim());
+      };
+
+      try{
+        // Utamakan kamera belakang
+        await scanner.start(
+          {facingMode:'environment'},
+          config,
+          onSuccess,
+          ()=>{}
+        );
+      }catch(firstError){
+        // Jika gagal, coba mendeteksi kamera berdasarkan perangkat
+        try{
+          const cameras=await Html5Qrcode.getCameras();
+
+          if(!cameras || !cameras.length)
+            throw new Error('Tidak ada kamera yang terdeteksi pada perangkat.');
+
+          const backCamera=cameras.find(c=>
+            /back|rear|environment|belakang/i.test(c.label)
+          ) || cameras[cameras.length-1];
+
+          await scanner.start(
+            backCamera.id,
+            config,
+            onSuccess,
+            ()=>{}
+          );
+        }catch(secondError){
+          throw new Error(
+            'Percobaan kamera belakang gagal: '+
+            (firstError.message||firstError)+
+            ' | Percobaan kamera perangkat gagal: '+
+            (secondError.message||secondError)
+          );
+        }
+      }
+
+      status('Kamera aktif. Arahkan barcode Code 128 ke kamera.','ok');
+
+    }catch(e){
+      await stop();
+
+      const detail=e?.message||String(e)||'Penyebab tidak diketahui';
+      status('GAGAL MEMBUKA KAMERA: '+detail,'err');
+
+      console.error('FD_Store Scanner Error:',e);
+    }
+  });
+
+  $('stop').addEventListener('click',async()=>{
+    await stop();
+    status('Kamera dimatikan. Tekan Buka Kamera untuk memulai lagi.');
+  });
+
 })();
+</script>
+
 </script></body></html>
